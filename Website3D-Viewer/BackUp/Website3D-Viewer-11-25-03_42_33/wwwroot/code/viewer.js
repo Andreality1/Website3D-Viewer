@@ -1,0 +1,406 @@
+// SurfaceViewer: draws the surface scene made by ViewerData (C#) with WebGPU. No libraries.
+// Mesh: shaded, zebra stripes (reflection lines: a kink in a stripe is a seam that is not smooth), or curvature colours.
+// Lines: normal arrows (yellow), panel edges (dark grey), seams (green = smooth, red = the worst G2 jump on the shape).
+// Triangle wireframe: dark lines, one per triangle edge. Mode 3 hides the surface (wireframe only).
+window.SurfaceViewer = (function () {
+    var WGSL = `
+struct Uniforms {
+    viewProj : mat4x4<f32>,
+    camPos : vec4<f32>,
+    params : vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> u : Uniforms;
+
+struct MeshIn {
+    @location(0) pos : vec3<f32>,
+    @location(1) nrm : vec3<f32>,
+    @location(2) curv : f32,
+};
+
+struct MeshOut {
+    @builtin(position) clip : vec4<f32>,
+    @location(0) wpos : vec3<f32>,
+    @location(1) wnrm : vec3<f32>,
+    @location(2) curv : f32,
+};
+
+@vertex
+fn meshVs(v : MeshIn) -> MeshOut {
+    var o : MeshOut;
+    o.clip = u.viewProj * vec4<f32>(v.pos, 1.0);
+    o.wpos = v.pos;
+    o.wnrm = v.nrm;
+    o.curv = v.curv;
+    return o;
+}
+
+@fragment
+fn meshFs(i : MeshOut, @builtin(front_facing) front : bool) -> @location(0) vec4<f32> {
+    var n = normalize(i.wnrm);
+    if (!front) {
+        n = -n;
+    }
+    let viewDir = normalize(u.camPos.xyz - i.wpos);
+    let modeVal = u.params.x;
+    if (modeVal > 1.5) {
+        let t = clamp(i.curv / u.params.y, -1.0, 1.0);
+        var c = vec3<f32>(1.0, 1.0, 1.0);
+        if (t < 0.0) {
+            c = vec3<f32>(1.0 + t, 1.0 + t, 1.0);
+        } else {
+            c = vec3<f32>(1.0, 1.0 - t, 1.0 - t);
+        }
+        let shade = 0.35 + 0.65 * abs(dot(n, viewDir));
+        return vec4<f32>(c * shade, 1.0);
+    }
+    if (modeVal > 0.5) {
+        let r = reflect(-viewDir, n);
+        let f = fract(r.y * 6.0);
+        let band = step(0.5, f);
+        return vec4<f32>(mix(vec3<f32>(0.04, 0.04, 0.05), vec3<f32>(0.97, 0.97, 0.99), band), 1.0);
+    }
+    let light = normalize(viewDir + vec3<f32>(0.0, 0.6, 0.0));
+    let diff = max(dot(n, light), 0.0);
+    let base = vec3<f32>(0.72, 0.76, 0.82);
+    return vec4<f32>(base * (0.3 + 0.7 * diff), 1.0);
+}
+
+struct LineIn {
+    @location(0) pos : vec3<f32>,
+    @location(1) col : vec3<f32>,
+};
+
+struct LineOut {
+    @builtin(position) clip : vec4<f32>,
+    @location(0) col : vec3<f32>,
+};
+
+@vertex
+fn lineVs(v : LineIn) -> LineOut {
+    var o : LineOut;
+    // pull each line a little toward the camera, so the surface it lies on does not hide it
+    let toCam = normalize(u.camPos.xyz - v.pos);
+    let p = v.pos + toCam * u.params.z;
+    o.clip = u.viewProj * vec4<f32>(p, 1.0);
+    o.col = v.col;
+    return o;
+}
+
+@fragment
+fn lineFs(i : LineOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(i.col, 1.0);
+}
+`;
+
+    var state = {
+        canvas: null, device: null, context: null, format: null,
+        depth: null, uniforms: null, meshPipe: null, linePipe: null,
+        meshBind: null, lineBind: null,
+        mesh: null, edges: null, arrows: null, seams: null, wires: null,
+        yaw: 0.7, pitch: 0.35, dist: 4, target: [0, 0, 0], size: 1,
+        mode: 0, curvScale: 1,
+        show: { arrows: true, edges: true, seams: true, wires: false },
+        dragging: false, lastX: 0, lastY: 0
+    };
+
+    function makeBuffer(array, usage) {
+        var buffer = state.device.createBuffer({ size: array.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+        state.device.queue.writeBuffer(buffer, 0, array);
+        return buffer;
+    }
+
+    // flat: 6 numbers per segment (start x y z, end x y z). colourOf(i) gives the colour of segment i.
+    function lineBuffer(flat, colourOf) {
+        var n = flat.length / 6;
+        if (n === 0) return null;
+        var data = new Float32Array(n * 2 * 6);
+        for (var i = 0; i < n; i++) {
+            var c = colourOf(i);
+            for (var k = 0; k < 2; k++) {
+                var o = (i * 2 + k) * 6;
+                data[o] = flat[i * 6 + k * 3];
+                data[o + 1] = flat[i * 6 + k * 3 + 1];
+                data[o + 2] = flat[i * 6 + k * 3 + 2];
+                data[o + 3] = c[0];
+                data[o + 4] = c[1];
+                data[o + 5] = c[2];
+            }
+        }
+        return { buffer: makeBuffer(data, GPUBufferUsage.VERTEX), count: n * 2 };
+    }
+
+    // 0 = smooth (green), 1 = the worst jump on this shape (red)
+    function heatColour(t) {
+        t = Math.max(0, Math.min(1, t));
+        if (t < 0.5) {
+            var k = t * 2;
+            return [0.1 + 0.8 * k, 0.65 + 0.25 * k, 0.25 - 0.1 * k];
+        }
+        var j = (t - 0.5) * 2;
+        return [0.9, 0.9 - 0.75 * j, 0.15];
+    }
+
+    function resize() {
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(1, Math.floor(state.canvas.clientWidth * dpr));
+        var h = Math.max(1, Math.floor(state.canvas.clientHeight * dpr));
+        if (state.canvas.width !== w || state.canvas.height !== h || !state.depth) {
+            state.canvas.width = w;
+            state.canvas.height = h;
+            if (state.depth) state.depth.destroy();
+            state.depth = state.device.createTexture({ size: [w, h], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        }
+    }
+
+    function draw() {
+        var s = state;
+        var aspect = s.canvas.width / s.canvas.height;
+        var cp = Math.cos(s.pitch), sp = Math.sin(s.pitch);
+        var eye = [
+            s.target[0] + s.dist * cp * Math.sin(s.yaw),
+            s.target[1] + s.dist * sp,
+            s.target[2] + s.dist * cp * Math.cos(s.yaw)
+        ];
+        var vp = multiply(perspective(Math.PI / 4, aspect, s.dist * 0.01, s.dist * 100), lookAt(eye, s.target, [0, 1, 0]));
+        var data = new Float32Array(24);
+        data.set(vp, 0);
+        data.set([eye[0], eye[1], eye[2], 0], 16);
+        data.set([s.mode, s.curvScale, s.size * 0.0015, 0], 20);
+        s.device.queue.writeBuffer(s.uniforms, 0, data);
+
+        var encoder = s.device.createCommandEncoder();
+        var pass = encoder.beginRenderPass({
+            colorAttachments: [{
+                view: s.context.getCurrentTexture().createView(),
+                clearValue: { r: 0.93, g: 0.94, b: 0.96, a: 1 },
+                loadOp: "clear",
+                storeOp: "store"
+            }],
+            depthStencilAttachment: {
+                view: s.depth.createView(),
+                depthClearValue: 1.0,
+                depthLoadOp: "clear",
+                depthStoreOp: "store"
+            }
+        });
+        if (s.mesh && s.mode !== 3) {
+            pass.setPipeline(s.meshPipe);
+            pass.setBindGroup(0, s.meshBind);
+            pass.setVertexBuffer(0, s.mesh.vertices);
+            pass.setIndexBuffer(s.mesh.indices, "uint32");
+            pass.drawIndexed(s.mesh.count);
+        }
+        pass.setPipeline(s.linePipe);
+        pass.setBindGroup(0, s.lineBind);
+        if (s.show.edges && s.edges) { pass.setVertexBuffer(0, s.edges.buffer); pass.draw(s.edges.count); }
+        if (s.show.arrows && s.arrows) { pass.setVertexBuffer(0, s.arrows.buffer); pass.draw(s.arrows.count); }
+        if (s.show.seams && s.seams) { pass.setVertexBuffer(0, s.seams.buffer); pass.draw(s.seams.count); }
+        if (s.show.wires && s.wires) { pass.setVertexBuffer(0, s.wires.buffer); pass.draw(s.wires.count); }
+        pass.end();
+        s.device.queue.submit([encoder.finish()]);
+    }
+
+    function frame() {
+        if (state.device && state.canvas) {
+            resize();
+            draw();
+        }
+        requestAnimationFrame(frame);
+    }
+
+    function attachMouse() {
+        var c = state.canvas;
+        c.addEventListener("pointerdown", function (e) {
+            state.dragging = true;
+            state.lastX = e.clientX;
+            state.lastY = e.clientY;
+            c.setPointerCapture(e.pointerId);
+        });
+        c.addEventListener("pointerup", function () { state.dragging = false; });
+        c.addEventListener("pointermove", function (e) {
+            if (!state.dragging) return;
+            state.yaw -= (e.clientX - state.lastX) * 0.01;
+            state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch + (e.clientY - state.lastY) * 0.01));
+            state.lastX = e.clientX;
+            state.lastY = e.clientY;
+        });
+        c.addEventListener("wheel", function (e) {
+            e.preventDefault();
+            state.dist *= Math.exp(e.deltaY * 0.001);
+        }, { passive: false });
+    }
+
+    // Starts WebGPU on the canvas. Returns "ok", or the reason it cannot run.
+    async function init(canvasId) {
+        if (!navigator.gpu) {
+            return "WebGPU is not available in this browser. Use a current Chrome or Edge.";
+        }
+        var adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+            return "No WebGPU adapter was found on this computer.";
+        }
+        state.device = await adapter.requestDevice();
+        state.canvas = document.getElementById(canvasId);
+        state.context = state.canvas.getContext("webgpu");
+        state.format = navigator.gpu.getPreferredCanvasFormat();
+        state.context.configure({ device: state.device, format: state.format, alphaMode: "opaque" });
+
+        var module = state.device.createShaderModule({ code: WGSL });
+        state.uniforms = state.device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+        state.meshPipe = state.device.createRenderPipeline({
+            layout: "auto",
+            vertex: {
+                module: module,
+                entryPoint: "meshVs",
+                buffers: [{
+                    arrayStride: 28,
+                    attributes: [
+                        { shaderLocation: 0, offset: 0, format: "float32x3" },
+                        { shaderLocation: 1, offset: 12, format: "float32x3" },
+                        { shaderLocation: 2, offset: 24, format: "float32" }
+                    ]
+                }]
+            },
+            fragment: { module: module, entryPoint: "meshFs", targets: [{ format: state.format }] },
+            primitive: { topology: "triangle-list", cullMode: "none" },
+            depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" }
+        });
+
+        state.linePipe = state.device.createRenderPipeline({
+            layout: "auto",
+            vertex: {
+                module: module,
+                entryPoint: "lineVs",
+                buffers: [{
+                    arrayStride: 24,
+                    attributes: [
+                        { shaderLocation: 0, offset: 0, format: "float32x3" },
+                        { shaderLocation: 1, offset: 12, format: "float32x3" }
+                    ]
+                }]
+            },
+            fragment: { module: module, entryPoint: "lineFs", targets: [{ format: state.format }] },
+            primitive: { topology: "line-list" },
+            depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" }
+        });
+
+        state.meshBind = state.device.createBindGroup({
+            layout: state.meshPipe.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: state.uniforms } }]
+        });
+        state.lineBind = state.device.createBindGroup({
+            layout: state.linePipe.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: state.uniforms } }]
+        });
+
+        attachMouse();
+        requestAnimationFrame(frame);
+        return "ok";
+    }
+
+    // Takes the scene JSON from ViewerData and fits the view to it.
+    function setScene(text) {
+        var d = JSON.parse(text);
+        var P = d.positions, N = d.normals, C = d.curv;
+        var count = P.length / 3;
+        var min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        for (var i = 0; i < count; i++) {
+            for (var k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], P[i * 3 + k]);
+                max[k] = Math.max(max[k], P[i * 3 + k]);
+            }
+        }
+        var size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 1;
+        state.size = size;
+        state.target = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+        state.dist = size * 1.4;
+        state.curvScale = d.curvScale || 1;
+
+        var mv = new Float32Array(count * 7);
+        for (i = 0; i < count; i++) {
+            mv[i * 7] = P[i * 3];
+            mv[i * 7 + 1] = P[i * 3 + 1];
+            mv[i * 7 + 2] = P[i * 3 + 2];
+            mv[i * 7 + 3] = N[i * 3];
+            mv[i * 7 + 4] = N[i * 3 + 1];
+            mv[i * 7 + 5] = N[i * 3 + 2];
+            mv[i * 7 + 6] = C[i];
+        }
+        var mi = new Uint32Array(d.tris);
+        state.mesh = {
+            vertices: makeBuffer(mv, GPUBufferUsage.VERTEX),
+            indices: makeBuffer(mi, GPUBufferUsage.INDEX),
+            count: mi.length
+        };
+        state.edges = lineBuffer(d.edges, function () { return [0.22, 0.22, 0.25]; });
+        state.arrows = lineBuffer(d.arrows, function () { return [1.0, 0.85, 0.15]; });
+        state.seams = lineBuffer(d.seamSegments, function (i) { return heatColour(d.seamHeat[i] || 0); });
+        state.wires = lineBuffer(d.wires || [], function () { return [0.15, 0.15, 0.2]; });
+        return "Scene: " + count + " vertices, " + (mi.length / 3) + " triangles.";
+    }
+
+    function setMode(m) { state.mode = m; }
+
+    function setShow(name, on) { state.show[name] = on; }
+
+    // Saves text as a file (used for the control mesh JSON).
+    function download(name, text) {
+        var url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    function perspective(fovy, aspect, near, far) {
+        var f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+        return new Float32Array([
+            f / aspect, 0, 0, 0,
+            0, f, 0, 0,
+            0, 0, far * nf, -1,
+            0, 0, far * near * nf, 0
+        ]);
+    }
+
+    function lookAt(eye, center, up) {
+        var z = normalize([eye[0] - center[0], eye[1] - center[1], eye[2] - center[2]]);
+        var x = normalize(cross(up, z));
+        var y = cross(z, x);
+        return new Float32Array([
+            x[0], y[0], z[0], 0,
+            x[1], y[1], z[1], 0,
+            x[2], y[2], z[2], 0,
+            -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+        ]);
+    }
+
+    // column-major a * b
+    function multiply(a, b) {
+        var out = new Float32Array(16);
+        for (var c = 0; c < 4; c++) {
+            for (var r = 0; r < 4; r++) {
+                var sum = 0;
+                for (var k = 0; k < 4; k++) sum += a[k * 4 + r] * b[c * 4 + k];
+                out[c * 4 + r] = sum;
+            }
+        }
+        return out;
+    }
+
+    function normalize(v) {
+        var l = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / l, v[1] / l, v[2] / l];
+    }
+
+    function cross(a, b) {
+        return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    }
+
+    function dot(a, b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    return { init: init, setScene: setScene, setMode: setMode, setShow: setShow, download: download };
+})();

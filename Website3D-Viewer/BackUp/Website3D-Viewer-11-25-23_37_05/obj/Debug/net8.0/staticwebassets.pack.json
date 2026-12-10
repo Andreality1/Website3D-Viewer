@@ -1,0 +1,125 @@
+{
+  "Files": [
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\bin\\Debug\\net8.0\\wwwroot\\_framework\\blazor.webassembly.js",
+      "PackagePath": "staticwebassets\\_framework\\blazor.webassembly.js"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\obj\\Debug\\net8.0\\compressed\\jk2d85wq2f.gz",
+      "PackagePath": "staticwebassets\\_framework\\blazor.webassembly.js.gz"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\obj\\Debug\\net8.0\\scopedcss\\bundle\\Surface3DViewer.styles.css",
+      "PackagePath": "staticwebassets\\Surface3DViewer.styles.css"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\ControlMeshFile.cs",
+      "PackagePath": "staticwebassets\\code\\ControlMeshFile.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\ControlMeshImporter.cs",
+      "PackagePath": "staticwebassets\\code\\ControlMeshImporter.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\G2Solver.cs",
+      "PackagePath": "staticwebassets\\code\\G2Solver.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\PanelNet.cs",
+      "PackagePath": "staticwebassets\\code\\PanelNet.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\ShapeGridImporter.cs",
+      "PackagePath": "staticwebassets\\code\\ShapeGridImporter.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\Surface_3D_NURBS_22.cs",
+      "PackagePath": "staticwebassets\\code\\Surface_3D_NURBS_22.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\Surface_3D_NURBS_22_Editor.cs",
+      "PackagePath": "staticwebassets\\code\\Surface_3D_NURBS_22_Editor.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\ViewerData.cs",
+      "PackagePath": "staticwebassets\\code\\ViewerData.cs"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\code\\viewer.js",
+      "PackagePath": "staticwebassets\\code\\viewer.js"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\css\\app.css",
+      "PackagePath": "staticwebassets\\css\\app.css"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\css\\bootstrap\\bootstrap.min.css",
+      "PackagePath": "staticwebassets\\css\\bootstrap\\bootstrap.min.css"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\css\\bootstrap\\bootstrap.min.css.map",
+      "PackagePath": "staticwebassets\\css\\bootstrap\\bootstrap.min.css.map"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\favicon.png",
+      "PackagePath": "staticwebassets\\favicon.png"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\icon-192.png",
+      "PackagePath": "staticwebassets\\icon-192.png"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\index.html",
+      "PackagePath": "staticwebassets\\index.html"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\js\\viewer.js",
+      "PackagePath": "staticwebassets\\js\\viewer.js"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\sample-data\\weather.json",
+      "PackagePath": "staticwebassets\\sample-data\\weather.json"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\AmazingSkatePark.json",
+      "PackagePath": "staticwebassets\\shapes\\AmazingSkatePark.json"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\PuckMouse.json",
+      "PackagePath": "staticwebassets\\shapes\\PuckMouse.json"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\cube_6_panels.obj",
+      "PackagePath": "staticwebassets\\shapes\\cube_6_panels.obj"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\puck_flat_top.json",
+      "PackagePath": "staticwebassets\\shapes\\puck_flat_top.json"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\sheet_9_panels.obj",
+      "PackagePath": "staticwebassets\\shapes\\sheet_9_panels.obj"
+    },
+    {
+      "Id": "C:\\Code\\MathCode\\UnityFiles\\UNITY-PATH-TRACER\\Website3D-Viewer\\wwwroot\\shapes\\torus_36_panels.obj",
+      "PackagePath": "staticwebassets\\shapes\\torus_36_panels.obj"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.Surface3DViewer.Microsoft.AspNetCore.StaticWebAssets.props",
+      "PackagePath": "build\\Microsoft.AspNetCore.StaticWebAssets.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.build.Surface3DViewer.props",
+      "PackagePath": "build\\Surface3DViewer.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.buildMultiTargeting.Surface3DViewer.props",
+      "PackagePath": "buildMultiTargeting\\Surface3DViewer.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.buildTransitive.Surface3DViewer.props",
+      "PackagePath": "buildTransitive\\Surface3DViewer.props"
+    }
+  ],
+  "ElementsToRemove": []
+}

@@ -1,0 +1,136 @@
+@page "/checks"
+@using UnityEngine
+@inject HttpClient Http
+
+<PageTitle>Surface viewer</PageTitle>
+
+<h1>Surface viewer</h1>
+<p>The C# scripts from the Unity project (folder Surface_3D_NURBS_22), running in this browser. Each row loads one shape and reports what the algorithm does with it.</p>
+
+@if (!done)
+{
+    <p>Running the tests...</p>
+}
+
+<table>
+    <thead>
+        <tr>
+            <th>Shape</th>
+            <th>Converted</th>
+            <th>Loaded</th>
+            <th>Closed</th>
+            <th>Tops</th>
+            <th>Seams facing opposite ways</th>
+            <th>Notes</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var r in rows)
+        {
+            <tr>
+                <td>@r.Shape</td>
+                <td>@r.Converted</td>
+                <td>@r.Loaded</td>
+                <td>@r.Closed</td>
+                <td>@r.Facing</td>
+                <td>@r.Seams</td>
+                <td>@r.Notes</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    class Row
+    {
+        public string Shape, Converted, Loaded, Closed, Facing, Seams, Notes;
+    }
+
+    readonly List<Row> rows = new List<Row>();
+    bool done;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunObj("Cube (OBJ, 6 quads)", "shapes/cube_6_panels.obj");
+        await RunObj("Flat sheet (OBJ, 9 quads)", "shapes/sheet_9_panels.obj");
+        await RunObj("Torus (OBJ, 36 quads)", "shapes/torus_36_panels.obj");
+        await RunGrid("Puck (folder 9 shape file, 1 sample per span)", "shapes/puck_flat_top.json", 1);
+        await RunGrid("Puck, 2 samples per span", "shapes/puck_flat_top.json", 2);
+        done = true;
+    }
+
+    async Task RunObj(string title, string url)
+    {
+        string text = await Http.GetStringAsync(url);
+        bool ok = ControlMeshImporter.FromObj(text, title, out ControlMeshFile data, out string msg);
+        Add(title, ok, data, msg, null);
+    }
+
+    async Task RunGrid(string title, string url, int samplesPerSpan)
+    {
+        string text = await Http.GetStringAsync(url);
+        ShapeGridFile grid = JsonUtility.FromJson<ShapeGridFile>(text);
+        if (grid == null)
+        {
+            Add(title, false, null, "The file could not be read.", null);
+            return;
+        }
+        bool ok = ShapeGridImporter.Convert(grid, samplesPerSpan, out ControlMeshFile data, out string msg);
+        Add(title, ok, data, msg, s => Deviation(grid, samplesPerSpan, s));
+    }
+
+    void Add(string title, bool converted, ControlMeshFile data, string convertMessage, Func<Surface_3D_NURBS_22, string> extra)
+    {
+        var row = new Row
+        {
+            Shape = title,
+            Converted = converted ? "yes" : "no",
+            Loaded = "-",
+            Closed = "-",
+            Facing = "-",
+            Seams = "-",
+            Notes = convertMessage
+        };
+        if (converted)
+        {
+            var s = new Surface_3D_NURBS_22();
+            bool loaded = s.LoadControlMeshData(data, out string loadMessage);
+            row.Loaded = loaded ? "yes" : "no";
+            row.Notes += " " + loadMessage;
+            if (loaded)
+            {
+                row.Closed = s.IsClosed() ? "yes" : "no";
+                row.Facing = Facing(s);
+                row.Seams = s.CountReversedSeams().ToString();
+                if (extra != null) row.Notes += " " + extra(s);
+            }
+        }
+        rows.Add(row);
+    }
+
+    // closed shapes: the sign of the enclosed volume (positive when the tops point outward); open shapes keep their tops
+    static string Facing(Surface_3D_NURBS_22 s)
+    {
+        if (!s.IsClosed()) return "open: tops as defined";
+        float volume = s.EnclosedVolume();
+        return "volume " + volume.ToString("0.000") + (volume > 0f ? ", tops out" : ", tops in");
+    }
+
+    // how far each panel's centre is from the B-spline surface at the same parameters
+    static string Deviation(ShapeGridFile grid, int samplesPerSpan, Surface_3D_NURBS_22 s)
+    {
+        int cellsU = grid.spansU * samplesPerSpan;
+        double max = 0, sum = 0;
+        for (int p = 0; p < s.PanelCount; p++)
+        {
+            int ku = p % cellsU, kv = p / cellsU;
+            Vector3 target = ShapeGridImporter.Point(grid, (ku + 0.5) / samplesPerSpan, (kv + 0.5) / samplesPerSpan);
+            s.PanelNormal(p, out Vector3 c, out Vector3 n, out float len);
+            double d = PanelNet.Length(c - target);
+            max = Math.Max(max, d);
+            sum += d;
+        }
+        return "Largest distance from the B-spline " + max.ToString("0.0000") + ", average "
+            + (sum / s.PanelCount).ToString("0.0000") + ".";
+    }
+}

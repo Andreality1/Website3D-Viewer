@@ -1,0 +1,145 @@
+@using UnityEngine
+@inject IJSRuntime JS
+
+<h2>G2 solvers</h2>
+<p>Pick a solver and click Run. It runs on the current shape, shows how long it took, and the 3D scene shows its result. Dense is the Inspector's method (folder 22). Sparse is G2Solver.cs.</p>
+
+<div class="row">
+    <label>
+        Solver
+        <select @bind="selected" disabled="@running">
+            <option value="dense">Dense (Unity folder 22)</option>
+            <option value="sparse">Sparse (G2Solver.cs)</option>
+        </select>
+    </label>
+    <button @onclick="Run" disabled="@(Surface == null || running)">Run</button>
+</div>
+<p>@status</p>
+
+@if (dense != null || sparse != null)
+{
+    <table>
+        <tr><th>Measure</th><th>Dense</th><th>Sparse</th></tr>
+        <tr><th>Solve time</th><td>@Show(dense, r => r.Seconds.ToString("0.000") + " s")</td><td>@Show(sparse, r => r.Seconds.ToString("0.000") + " s")</td></tr>
+        <tr><th>Largest G0 gap</th><td>@Show(dense, r => r.Info.WorstGap.ToString("0.000000"))</td><td>@Show(sparse, r => r.Info.WorstGap.ToString("0.000000"))</td></tr>
+        <tr><th>Largest G1 angle</th><td>@Show(dense, r => r.Info.WorstAngle.ToString("0.00") + " deg")</td><td>@Show(sparse, r => r.Info.WorstAngle.ToString("0.00") + " deg")</td></tr>
+        <tr><th>Largest G2 curvature jump</th><td>@Show(dense, r => r.Info.WorstJump.ToString("0.000"))</td><td>@Show(sparse, r => r.Info.WorstJump.ToString("0.000"))</td></tr>
+        <tr><th>Seams facing opposite ways</th><td>@Show(dense, r => r.Info.ReversedSeams.ToString())</td><td>@Show(sparse, r => r.Info.ReversedSeams.ToString())</td></tr>
+        <tr><th>Peak curvature</th><td>@Show(dense, r => r.Info.PeakCurvature.ToString("0.00"))</td><td>@Show(sparse, r => r.Info.PeakCurvature.ToString("0.00"))</td></tr>
+        <tr><th>Largest G0 gap at</th><td>@Show(dense, r => r.Info.WorstGapAt)</td><td>@Show(sparse, r => r.Info.WorstGapAt)</td></tr>
+        <tr><th>Largest G1 angle at</th><td>@Show(dense, r => r.Info.WorstAngleAt)</td><td>@Show(sparse, r => r.Info.WorstAngleAt)</td></tr>
+        <tr><th>Largest G2 jump at</th><td>@Show(dense, r => r.Info.WorstJumpAt)</td><td>@Show(sparse, r => r.Info.WorstJumpAt)</td></tr>
+    </table>
+}
+
+@code {
+    [Parameter] public Surface_3D_NURBS_22 Surface { get; set; }
+    [Parameter] public int ShapeVersion { get; set; }
+    [Parameter] public bool Even { get; set; }
+    [Parameter] public EventCallback<G2RunResult> OnResult { get; set; }
+
+    string selected = "sparse";
+    bool running;
+    string status = "";
+    G2RunResult dense;
+    G2RunResult sparse;
+    int seenVersion = -1;
+
+    // The outcome of one run: the time, the report, the seam numbers, and the offsets to show in the 3D scene.
+    public class G2RunResult
+    {
+        public string Solver;
+        public double Seconds;
+        public string Report;
+        public ViewerInfo Info;
+        public Vector3[] Offsets;
+        public string Message;
+    }
+
+    protected override void OnParametersSet()
+    {
+        // A new shape (load, reset, relink, fit axes) makes the old results meaningless, so they are cleared.
+        if (ShapeVersion == seenVersion) return;
+        seenVersion = ShapeVersion;
+        dense = null;
+        sparse = null;
+        status = "";
+    }
+
+    static string Show(G2RunResult r, Func<G2RunResult, string> text)
+    {
+        return r == null ? "not run" : text(r);
+    }
+
+    async Task Run()
+    {
+        if (Surface == null || running) return;
+        bool isDense = selected == "dense";
+        int panels = Surface.PanelCount;
+        if (isDense && panels > 30)
+        {
+            bool go = await JS.InvokeAsync<bool>("confirm",
+                "The dense solver on " + panels + " panels can take many minutes, and the page will not respond while it runs. Run it anyway?");
+            if (!go)
+            {
+                status = "Dense run cancelled.";
+                return;
+            }
+        }
+
+        running = true;
+        status = "Solving with the " + (isDense ? "dense" : "sparse") + " solver...";
+        StateHasChanged();
+        await Task.Delay(50);
+
+        try
+        {
+            Surface_3D_NURBS_22 copy = CloneForSolve(Surface);
+            float before, after;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string report = isDense
+                ? copy.FitForG2(out before, out after)
+                : G2Solver.Fit(copy, out before, out after);
+            clock.Stop();
+            ViewerData.Build(copy, out ViewerInfo info, Even);
+
+            string name = isDense ? "dense" : "sparse";
+            var result = new G2RunResult
+            {
+                Solver = isDense ? "Dense" : "Sparse",
+                Seconds = clock.Elapsed.TotalSeconds,
+                Report = report,
+                Info = info,
+                Offsets = copy.offsets,
+                Message = report + " Solved in " + clock.Elapsed.TotalSeconds.ToString("0.000") + " s with the " + name + " solver."
+            };
+            if (isDense) dense = result; else sparse = result;
+            status = result.Message;
+            running = false;
+            await OnResult.InvokeAsync(result);
+        }
+        catch (Exception ex)
+        {
+            running = false;
+            status = "The solver failed: " + ex.Message;
+        }
+    }
+
+    // A copy of the shape's data for one solve, so the run does not change the displayed surface.
+    static Surface_3D_NURBS_22 CloneForSolve(Surface_3D_NURBS_22 s)
+    {
+        var c = new Surface_3D_NURBS_22();
+        c.pos = (Vector3[])s.pos.Clone();
+        c.tu = (Vector3[])s.tu.Clone();
+        c.tv = (Vector3[])s.tv.Clone();
+        c.tuv = (Vector3[])s.tuv.Clone();
+        c.panels = (int[])s.panels.Clone();
+        c.srcU = s.srcU == null ? null : (int[])s.srcU.Clone();
+        c.srcV = s.srcV == null ? null : (int[])s.srcV.Clone();
+        c.kU = s.kU == null ? null : (float[])s.kU.Clone();
+        c.kV = s.kV == null ? null : (float[])s.kV.Clone();
+        c.offsets = s.offsets == null ? new Vector3[0] : (Vector3[])s.offsets.Clone();
+        c.flipNormals = s.flipNormals;
+        return c;
+    }
+}

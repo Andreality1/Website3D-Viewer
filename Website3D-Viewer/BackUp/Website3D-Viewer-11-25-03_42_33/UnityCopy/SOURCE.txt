@@ -1,0 +1,13 @@
+UnityCopy: copies of the Unity scripts that the website compiles and displays.
+Copied from: C:\Code\MathCode\UnityFiles\UNITY-PATH-TRACER\UNITY-Surface-NURBS\Assets\Surface_3D_NURBS_22
+In that folder the files are named *_cs.txt, because folder 22 was archived. The copies have .cs names; their bytes are identical (checked with cmp).
+Copy time: 2026-11-17 19:21:41
+Editor script: display only, stored as .txt so it is not compiled.
+
+SHA-256 of the source and of the copy (they must match):
+Surface_3D_NURBS_22.cs  source=bc092810f5687f57b478216538b5a3ec727a9b2b3a9c0bbe16106feb60931a2d  copy=bc092810f5687f57b478216538b5a3ec727a9b2b3a9c0bbe16106feb60931a2d  match
+PanelNet.cs  source=aff280e79c0cfcf06880fd2a408a95bc4e994610cec17a103201384da995b736  copy=aff280e79c0cfcf06880fd2a408a95bc4e994610cec17a103201384da995b736  match
+ControlMeshFile.cs  source=afea7cf8deedf1ea368604e2c4ba7b47f7560b1b1d00d76b009d128bfc1cc890  copy=afea7cf8deedf1ea368604e2c4ba7b47f7560b1b1d00d76b009d128bfc1cc890  match
+ControlMeshImporter.cs  source=a52bdba59182e7c94981324448b956076acd8bc8d1618b9f106b7441576fdb7b  copy=a52bdba59182e7c94981324448b956076acd8bc8d1618b9f106b7441576fdb7b  match
+ShapeGridImporter.cs  source=b1c7c47d63812d79161ee8b5690928362beb5d3042e19bf891a01c0f1a9a2221  copy=b1c7c47d63812d79161ee8b5690928362beb5d3042e19bf891a01c0f1a9a2221  match
+Surface_3D_NURBS_22_Editor.cs.txt  source=5289ca2dbc03a59c269fc0307a0119d78cac0ddfe13472e3cd8923ae6c1f7040  copy=5289ca2dbc03a59c269fc0307a0119d78cac0ddfe13472e3cd8923ae6c1f7040  match

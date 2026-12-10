@@ -1,0 +1,653 @@
+@page "/"
+@using System.Globalization
+@using System.IO
+@using System.Linq
+@using Microsoft.AspNetCore.Components.Forms
+@using UnityEngine
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>Surface test viewer</PageTitle>
+
+<div class="split"><div class="left">
+<h1>Surface test viewer</h1>
+<p>The same functions as the Unity Inspector of folder 22, with the 3D view added. Each control below calls the same code as the Inspector button, except Fit for G2, which runs the sparse solver (G2Solver.cs). The G2 solvers panel runs either solver: dense (the Inspector's) or sparse.</p>
+
+<h2>Test shapes</h2>
+<div class="row">
+    <label>
+        Load a test shape
+        <select @onchange="OnSelect">
+            <option value="">(choose)</option>
+            @foreach (var name in TestShapes)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+    </label>
+</div>
+
+<h2>Import</h2>
+<div class="row">
+    <label>
+        Import an OBJ file from another program
+        <InputFile OnChange="OnObjUpload" accept=".obj" />
+    </label>
+    <label>
+        Import a control-point grid (shape file)
+        <InputFile OnChange="OnGridUpload" accept=".json" />
+    </label>
+</div>
+
+<h2>Control mesh file (JSON)</h2>
+<div class="row">
+    <label>
+        Control mesh file (loads when chosen)
+        <InputFile OnChange="OnControlUpload" accept=".json" />
+    </label>
+    <button @onclick="DoLoadAssigned" disabled="@(assignedText == null)">Load the assigned file</button>
+</div>
+<div class="row">
+    <label>
+        Export name
+        <input type="text" @bind="exportName" />
+    </label>
+    <button @onclick="DoExport" disabled="@(surface == null)">Export the current control mesh (JSON)</button>
+</div>
+
+<h2>Build and fit</h2>
+<div class="row">
+    <button @onclick="DoReset">Reset to one panel</button>
+    <button @onclick="DoFitAxes" disabled="@(surface == null)">Fit axes of all points</button>
+    <button @onclick="DoRelink" disabled="@(surface == null)">Relink panels (rebuild the joins, then fit all)</button>
+    <button @onclick="DoFitG2" disabled="@(surface == null)">Fit for G2 (sparse solver, G2Solver.cs)</button>
+    <button @onclick="DoBuild" disabled="@(surface == null)">Build surface</button>
+</div>
+
+<G2Panel Surface="surface" ShapeVersion="shapeVersion" Even="@(meshMode == 1)" OnResult="ApplyG2Result" />
+
+<h2>View</h2>
+<div class="row">
+    <button @onclick="() => SetMode(0)">Shaded</button>
+    <button @onclick="() => SetMode(1)">Zebra stripes</button>
+    <button @onclick="() => SetMode(2)">Curvature</button>
+    <button @onclick="() => SetMode(3)">Wireframe only</button>
+    <label><input type="checkbox" checked="@showArrows" @onchange="ToggleArrows" /> Show normal arrows</label>
+    <label><input type="checkbox" checked="@showEdges" @onchange="ToggleEdges" /> Panel edges</label>
+    <label><input type="checkbox" checked="@showSeams" @onchange="ToggleSeams" /> Seams (green smooth, red not)</label>
+    <label><input type="checkbox" checked="@showWires" @onchange="ToggleWires" /> Triangle wireframe</label>
+    <label>
+        Normal arrow length
+        <input type="range" min="0.05" max="1" step="0.05" value="@(arrowScale.ToString(CultureInfo.InvariantCulture))" @onchange="OnArrowScale" />
+    </label>
+</div>
+
+<h2>Triangles</h2>
+<div class="row">
+    <button @onclick="() => SetMesh(0)" disabled="@building">Plain grid</button>
+    <button @onclick="() => SetMesh(1)" disabled="@building">Even triangles</button>
+    <button @onclick="() => SetMesh(2)" disabled="@building">Ordered grid (n x n cells per panel)</button>
+    <button @onclick="() => SetMesh(3)" disabled="@building">Even panels (diamonds, n x n cells each)</button>
+    <label>
+        n, cells per panel side (2 or more)
+        <input type="number" min="2" max="64" step="1" @bind="orderedN" style="width: 4em" />
+    </label>
+    <label>
+        Even panel size (x the average original panel)
+        <input type="number" min="0.1" max="4" step="0.05" @bind="panelSize" style="width: 5em" />
+    </label>
+</div>
+<div class="row">
+    <label><input type="checkbox" checked="@showDots" @onchange="ToggleDots" /> Corner dots (red 3 panels, blue 5, purple 6 or more)</label>
+    <label><input type="checkbox" checked="@showBorders" @onchange="ToggleBorders" /> Lines bordering the diamonds</label>
+    <label><input type="checkbox" checked="@showColors" @onchange="ToggleColors" /> Colors of the diamonds</label>
+    <label><input type="checkbox" checked="@showSpheres" @onchange="ToggleSpheres" /> Panel spheres (hover a rhombus to see its sphere)</label>
+    <label><input type="checkbox" checked="@showAllSpheres" @onchange="ToggleAllSpheres" /> Show all spheres at once</label>
+</div>
+<p><strong>Shown now:</strong> @MeshText()</p>
+<p>The choice stays for imports and G2 runs. Changing n or the size does nothing until you click Ordered grid or Even panels.
+Even panels: a second layer of panels of about one size over the shape (the original panels still define it), each a
+diamond with n x n cells; red dots mark corners where 3 panels meet, blue where 5 meet.</p>
+
+<canvas id="viewer-canvas"></canvas>
+<p id="sphere-info"></p>
+@if (!string.IsNullOrEmpty(sphereNote))
+{
+    <p>@sphereNote</p>
+}
+
+@if (!string.IsNullOrEmpty(problem))
+{
+    <p class="problem">@problem</p>
+}
+else if (!string.IsNullOrEmpty(note))
+{
+    <p>@note</p>
+}
+
+@if (info != null)
+{
+    <table>
+        <tr><th>Points</th><td>@info.Points</td><th>Panels</th><td>@info.Panels</td></tr>
+        <tr><th>Closed</th><td>@(info.Closed ? "yes" : "no")</td><th>Enclosed volume</th><td>@info.Volume.ToString("0.000")</td></tr>
+        <tr><th>Seams</th><td>@info.Seams</td><th>Seams facing opposite ways</th><td>@info.ReversedSeams</td></tr>
+        <tr><th>Largest G0 gap</th><td>@info.WorstGap.ToString("0.000000")</td><th>Largest G1 angle</th><td>@info.WorstAngle.ToString("0.00") deg</td></tr>
+        <tr><th>Largest G2 curvature jump</th><td>@info.WorstJump.ToString("0.000")</td><th>Peak curvature</th><td>@info.PeakCurvature.ToString("0.00")</td></tr>
+        <tr><th>Largest G0 gap at</th><td colspan="3">@info.WorstGapAt</td></tr>
+        <tr><th>Largest G1 angle at</th><td colspan="3">@info.WorstAngleAt</td></tr>
+        <tr><th>Largest G2 jump at</th><td colspan="3">@info.WorstJumpAt</td></tr>
+        <tr><th>Triangles</th><td>@info.Triangles</td><th>Edges (each once)</th><td>@info.Edges</td></tr>
+        <tr><th>Shortest edge</th><td>@info.ShortestEdge.ToString("0.0000")</td><th>Average edge</th><td>@info.AverageEdge.ToString("0.0000")</td></tr>
+        <tr><th>Longest edge</th><td>@info.LongestEdge.ToString("0.0000")</td><th>Longest / shortest</th><td>@info.EdgeRatio.ToString("0.00")</td></tr>
+        <tr><th>Edges within 25% of average</th><td colspan="3">@info.EdgesWithin25.ToString("0.0") %</td></tr>
+    </table>
+}
+
+@if (info != null && beforeInfo != null)
+{
+    <table>
+        <tr><th>@(meshMode == 2 ? "Ordered grid " + shownN + " x " + shownN : meshMode == 3 ? "Even panels " + shownN + " x " + shownN : "Even triangles")</th><th>Before (grid)</th><th>After (@(meshMode == 2 ? "ordered" : meshMode == 3 ? "even panels" : "even"))</th></tr>
+        <tr><th>Triangles</th><td>@beforeInfo.Triangles</td><td>@info.Triangles</td></tr>
+        <tr><th>Shortest edge</th><td>@beforeInfo.ShortestEdge.ToString("0.0000")</td><td>@info.ShortestEdge.ToString("0.0000")</td></tr>
+        <tr><th>Average edge</th><td>@beforeInfo.AverageEdge.ToString("0.0000")</td><td>@info.AverageEdge.ToString("0.0000")</td></tr>
+        <tr><th>Longest edge</th><td>@beforeInfo.LongestEdge.ToString("0.0000")</td><td>@info.LongestEdge.ToString("0.0000")</td></tr>
+        <tr><th>Longest / shortest</th><td>@beforeInfo.EdgeRatio.ToString("0.00")</td><td>@info.EdgeRatio.ToString("0.00")</td></tr>
+        <tr><th>Edges within 25% of average</th><td>@beforeInfo.EdgesWithin25.ToString("0.0") %</td><td>@info.EdgesWithin25.ToString("0.0") %</td></tr>
+        <tr><th>@(meshMode >= 2 ? "Build time" : "Remesh time")</th><td>not run</td><td>@info.RemeshSeconds.ToString("0.00") s</td></tr>
+    </table>
+}
+
+@if (info != null && !string.IsNullOrEmpty(info.EvenPanelChecks))
+{
+    <table>
+        <tr><th>Even panel checks (@info.EvenPanels panels, @shownN x @shownN cells each, size @info.EvenPanelSize.ToString("0.##"))</th></tr>
+        @foreach (string line in info.EvenPanelChecks.Split('\n'))
+        {
+            <tr><td>@line</td></tr>
+        }
+    </table>
+}
+
+@if (sphereChecks != null)
+{
+    <table>
+        <tr><th>Panel sphere checks (one sphere per rhombus, for the selected shape)</th></tr>
+        @foreach (string line in sphereChecks)
+        {
+            <tr><td>@line</td></tr>
+        }
+    </table>
+}
+
+@if (info != null && !string.IsNullOrEmpty(info.OrderedChecks))
+{
+    <table>
+        <tr><th>Ordered grid checks</th></tr>
+        @foreach (string line in info.OrderedChecks.Split('\n'))
+        {
+            <tr><td>@line</td></tr>
+        }
+    </table>
+}
+
+</div>
+<div class="right">
+    <CodeView />
+</div>
+</div>
+
+@code {
+    static readonly string[] TestShapes =
+    {
+        "Cube (OBJ, 6 quads)",
+        "Flat sheet (OBJ, 9 quads)",
+        "Torus (OBJ, 36 quads)",
+        "Puck (folder 9 shape file, 1 sample per span)",
+        "Puck, 2 samples per span",
+        "PuckMouse (your design, folder 22)",
+        "AmazingSkatePark (your design, folder 20)"
+    };
+
+    Surface_3D_NURBS_22 surface;
+    ViewerInfo info;
+    string note = "";
+    string problem = "";
+    string exportName = "my_mesh";
+    string assignedName;
+    string assignedText;
+    int mode = 0;
+    bool showArrows = true, showEdges = true, showSeams = true, showWires = false;
+    bool showDots = true, showBorders = true, showColors = true;
+    bool showSpheres;
+    bool showAllSpheres;
+    string sphereNote = "";
+    string[] sphereChecks;
+    // the triangles shown: 0 = plain 8 x 8 grid, 1 = even triangles (Remesh.cs), 2 = ordered grid (OrderedGrid.cs),
+    // 3 = even panels (PanelLayout.cs)
+    int meshMode = 1;
+    int orderedN = 8;    // the n in the box
+    int shownN = 8;      // the n on screen, taken from the box when Ordered grid or Even panels is clicked
+    float panelSize = 0.5f;   // the even panel size in the box (x the average original panel)
+    float shownSize = 0.5f;   // the size on screen
+    bool building;       // a Triangles button is building the mesh
+    ViewerInfo beforeInfo;   // the plain grid's numbers, shown beside the even or ordered ones
+    float arrowScale = 0.35f;
+    // counts the shape changes (load, reset, fit axes, relink), so the G2 panel can clear its old results
+    int shapeVersion;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            string status = await JS.InvokeAsync<string>("SurfaceViewer.init", "viewer-canvas");
+            if (status != "ok") problem = status;
+            StateHasChanged();
+        }
+    }
+
+    // ---- the Inspector's functions -------------------------------------------------------------
+
+    async Task DoReset()
+    {
+        surface = new Surface_3D_NURBS_22();
+        surface.ResetOnePanel(1f);
+        shapeVersion++;
+        await Finish("Reset to one panel.");
+    }
+
+    async Task DoFitAxes()
+    {
+        if (!HaveSurface()) return;
+        surface.FitAllAxes();
+        shapeVersion++;
+        await Finish("Fitted the axes of all points.");
+    }
+
+    async Task DoRelink()
+    {
+        if (!HaveSurface()) return;
+        surface.RelinkPanels();
+        surface.FitAllAxes();
+        shapeVersion++;
+        await Finish("Relinked the panels, then fitted all axes.");
+    }
+
+    async Task DoFitG2()
+    {
+        if (!HaveSurface()) return;
+        problem = "";
+        note = "Solving for G2...";
+        StateHasChanged();
+        await Task.Delay(50);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        string report = G2Solver.Fit(surface, out float before, out float after);
+        clock.Stop();
+        await Finish(report + " Solved in " + clock.Elapsed.TotalSeconds.ToString("0.000") + " s.");
+    }
+
+    // A run from the G2 panel: its offsets become the displayed surface's offsets, and the 3D scene is redrawn.
+    async Task ApplyG2Result(G2Panel.G2RunResult result)
+    {
+        if (!HaveSurface()) return;
+        surface.offsets = result.Offsets;
+        await Finish(result.Message);
+    }
+
+    async Task DoBuild()
+    {
+        if (!HaveSurface()) return;
+        await Finish("Built the surface.");
+    }
+
+    async Task DoLoadAssigned()
+    {
+        if (assignedText == null)
+        {
+            Refuse("No control mesh file is assigned yet.");
+            return;
+        }
+        ControlMeshFile data = JsonUtility.FromJson<ControlMeshFile>(assignedText);
+        if (data == null)
+        {
+            Refuse("The file could not be read as a control mesh.");
+            return;
+        }
+        await LoadData(assignedName, data, "Loaded the assigned file.");
+    }
+
+    async Task DoExport()
+    {
+        if (!HaveSurface()) return;
+        string name = new string((exportName ?? "").Select(ch => char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_').ToArray());
+        if (name.Length == 0) name = "my_mesh";
+        string text = JsonUtility.ToJson(surface.ToControlMeshData(name), true);
+        await JS.InvokeVoidAsync("SurfaceViewer.download", name + ".json", text);
+        problem = "";
+        note = "Exported " + name + ".json.";
+    }
+
+    // ---- file choices ---------------------------------------------------------------------------
+
+    async Task OnObjUpload(InputFileChangeEventArgs e)
+    {
+        string name = Path.GetFileNameWithoutExtension(e.File.Name);
+        string text = await ReadFile(e.File);
+        if (!ControlMeshImporter.FromObj(text, name, out ControlMeshFile data, out string message))
+        {
+            Refuse(message);
+            return;
+        }
+        await LoadData(name, data, message);
+    }
+
+    async Task OnGridUpload(InputFileChangeEventArgs e)
+    {
+        string name = Path.GetFileNameWithoutExtension(e.File.Name);
+        string text = await ReadFile(e.File);
+        ShapeGridFile grid = JsonUtility.FromJson<ShapeGridFile>(text);
+        if (grid == null)
+        {
+            Refuse("The file could not be read as a shape file.");
+            return;
+        }
+        if (!ShapeGridImporter.Convert(grid, 1, out ControlMeshFile data, out string message))
+        {
+            Refuse(message);
+            return;
+        }
+        data.name = name;
+        await LoadData(name, data, message);
+    }
+
+    async Task OnControlUpload(InputFileChangeEventArgs e)
+    {
+        assignedName = Path.GetFileNameWithoutExtension(e.File.Name);
+        assignedText = await ReadFile(e.File);
+        await DoLoadAssigned();
+    }
+
+    async Task OnSelect(ChangeEventArgs e)
+    {
+        string name = e.Value?.ToString();
+        if (string.IsNullOrEmpty(name)) return;
+        switch (name)
+        {
+            case "Cube (OBJ, 6 quads)":
+                await LoadObj(name, "shapes/cube_6_panels.obj");
+                break;
+            case "Flat sheet (OBJ, 9 quads)":
+                await LoadObj(name, "shapes/sheet_9_panels.obj");
+                break;
+            case "Torus (OBJ, 36 quads)":
+                await LoadObj(name, "shapes/torus_36_panels.obj");
+                break;
+            case "Puck (folder 9 shape file, 1 sample per span)":
+                await LoadGrid(name, "shapes/puck_flat_top.json", 1);
+                break;
+            case "Puck, 2 samples per span":
+                await LoadGrid(name, "shapes/puck_flat_top.json", 2);
+                break;
+            case "PuckMouse (your design, folder 22)":
+                await LoadControlMeshUrl(name, "shapes/PuckMouse.json");
+                break;
+            case "AmazingSkatePark (your design, folder 20)":
+                await LoadControlMeshUrl(name, "shapes/AmazingSkatePark.json");
+                break;
+        }
+    }
+
+    async Task LoadObj(string name, string url)
+    {
+        string text = await Http.GetStringAsync(url);
+        if (!ControlMeshImporter.FromObj(text, name, out ControlMeshFile data, out string message))
+        {
+            Refuse(message);
+            return;
+        }
+        await LoadData(name, data, message);
+    }
+
+    async Task LoadGrid(string name, string url, int samplesPerSpan)
+    {
+        string text = await Http.GetStringAsync(url);
+        ShapeGridFile grid = JsonUtility.FromJson<ShapeGridFile>(text);
+        if (grid == null)
+        {
+            Refuse("The file could not be read.");
+            return;
+        }
+        if (!ShapeGridImporter.Convert(grid, samplesPerSpan, out ControlMeshFile data, out string message))
+        {
+            Refuse(message);
+            return;
+        }
+        await LoadData(name, data, message);
+    }
+
+    async Task LoadControlMeshUrl(string name, string url)
+    {
+        string text = await Http.GetStringAsync(url);
+        ControlMeshFile data = JsonUtility.FromJson<ControlMeshFile>(text);
+        if (data == null)
+        {
+            Refuse("The file could not be read as a control mesh.");
+            return;
+        }
+        await LoadData(name, data, "Test shape.");
+    }
+
+    // ---- shared steps -----------------------------------------------------------------------------
+
+    // The same as the Inspector's data path: a new Surface from the data, then the same mesh build.
+    async Task LoadData(string name, ControlMeshFile data, string message)
+    {
+        var s = new Surface_3D_NURBS_22();
+        if (!s.LoadControlMeshData(data, out string loadMessage))
+        {
+            Refuse(loadMessage);
+            return;
+        }
+        surface = s;
+        shapeVersion++;
+        problem = "";
+        note = message + " " + loadMessage;
+        await Rebuild();
+    }
+
+    // The same as the Inspector's UpdateMesh: orient a closed shape, then build the mesh and the checks.
+    async Task Rebuild()
+    {
+        surface.OrientClosedShape();
+        string json = ViewerData.Build(surface, out ViewerInfo built, meshMode == 1, meshMode == 2 ? shownN : 0,
+            meshMode == 3 ? shownN : 0, shownSize);
+        info = built;
+        beforeInfo = null;
+        if (meshMode != 0)
+        {
+            ViewerData.Build(surface, out ViewerInfo plain, false);
+            beforeInfo = plain;
+        }
+        await JS.InvokeVoidAsync("SurfaceViewer.setScene", json);
+        await PushSpheres();
+    }
+
+    async Task Finish(string message)
+    {
+        problem = "";
+        note = message;
+        await Rebuild();
+    }
+
+    bool HaveSurface()
+    {
+        if (surface != null) return true;
+        Refuse("Reset to one panel, or import a shape first.");
+        return false;
+    }
+
+    void Refuse(string message)
+    {
+        problem = message;
+        note = "";
+    }
+
+    static async Task<string> ReadFile(IBrowserFile file)
+    {
+        using var stream = file.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
+        using var reader = new StreamReader(stream);
+        return await reader.ReadToEndAsync();
+    }
+
+    // ---- the view ---------------------------------------------------------------------------------
+
+    async Task SetMode(int m)
+    {
+        mode = m;
+        await JS.InvokeVoidAsync("SurfaceViewer.setMode", m);
+        // wireframe only shows the triangle edges, so they are turned on with it
+        if (m == 3 && !showWires)
+        {
+            showWires = true;
+            await JS.InvokeVoidAsync("SurfaceViewer.setShow", "wires", true);
+        }
+    }
+
+    async Task ToggleArrows(ChangeEventArgs e)
+    {
+        showArrows = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "arrows", showArrows);
+    }
+
+    async Task ToggleEdges(ChangeEventArgs e)
+    {
+        showEdges = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "edges", showEdges);
+    }
+
+    async Task ToggleSeams(ChangeEventArgs e)
+    {
+        showSeams = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "seams", showSeams);
+    }
+
+    // ---- the triangles ------------------------------------------------------------------------------
+
+    // A Triangles button: 0 = plain grid, 1 = even triangles, 2 = ordered grid with the n in the box (at least 2,
+    // a panel is never one cell), 3 = even panels with the n and the size in the boxes. The choice stays for later
+    // builds (imports, G2 runs).
+    async Task SetMesh(int m)
+    {
+        if (building) return;
+        if (m == 2 || m == 3)
+        {
+            orderedN = Math.Max(2, Math.Min(64, orderedN));
+            shownN = orderedN;
+        }
+        if (m == 3)
+        {
+            if (!(panelSize >= 0.1f)) panelSize = 0.1f;
+            if (panelSize > 4f) panelSize = 4f;
+            shownSize = panelSize;
+        }
+        meshMode = m;
+        if (surface == null) return;
+        building = true;
+        StateHasChanged();
+        await Task.Delay(50);   // lets the page show "Building..." before the work starts
+        try
+        {
+            problem = "";
+            await Rebuild();
+        }
+        catch (Exception ex)
+        {
+            problem = "The " + MeshName() + " could not be built: " + ex.Message;
+        }
+        finally
+        {
+            building = false;
+        }
+    }
+
+    string MeshName()
+    {
+        return meshMode == 0 ? "plain grid" : meshMode == 1 ? "even triangles" : meshMode == 2 ? "ordered grid" : "even panels";
+    }
+
+    string MeshText()
+    {
+        if (building) return "Building the " + MeshName() + "...";
+        string text = meshMode == 0 ? "Plain grid, 8 x 8 cells per panel (128 triangles per panel)"
+            : meshMode == 1 ? "Even triangles (remeshed so the triangles are close to one size)"
+            : meshMode == 2 ? "Ordered grid, " + shownN + " x " + shownN + " cells per panel (" + (2 * shownN * shownN) + " triangles per panel)"
+            : "Even panels, " + shownN + " x " + shownN + " cells per panel (" + (2 * shownN * shownN) + " triangles per panel), panel size "
+              + shownSize.ToString("0.##", CultureInfo.InvariantCulture) + " x the average original panel"
+              + (info != null && info.EvenPanels > 0 ? ", " + info.EvenPanels + " panels" : "");
+        return surface == null ? text + ", used when a shape loads" : text;
+    }
+
+    async Task ToggleDots(ChangeEventArgs e)
+    {
+        showDots = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "dots", showDots);
+    }
+
+    async Task ToggleBorders(ChangeEventArgs e)
+    {
+        showBorders = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "borders", showBorders);
+    }
+
+    async Task ToggleColors(ChangeEventArgs e)
+    {
+        showColors = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setColors", showColors);
+    }
+
+    async Task ToggleSpheres(ChangeEventArgs e)
+    {
+        showSpheres = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "spheres", showSpheres);
+        await PushSpheres();
+    }
+
+    async Task ToggleAllSpheres(ChangeEventArgs e)
+    {
+        showAllSpheres = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "allSpheres", showAllSpheres);
+        await PushSpheres();
+    }
+
+    // The panel spheres go to the viewer while the box is on and the even panels are shown. They are made once per even layout.
+    async Task PushSpheres()
+    {
+        if (!(showSpheres || showAllSpheres) || meshMode != 3 || !PanelSpheres.HaveLayout)
+        {
+            sphereNote = (showSpheres || showAllSpheres) && meshMode != 3 ? "The panel spheres belong to the even panels: click Even panels." : "";
+            sphereChecks = null;
+            await JS.InvokeVoidAsync("SurfaceViewer.setSpheres", null);
+            return;
+        }
+        sphereNote = "Building the panel spheres...";
+        StateHasChanged();
+        await Task.Delay(50);
+        string json = PanelSpheres.Json();
+        sphereChecks = PanelSpheres.Checks.TrimEnd('\n').Split('\n');
+        sphereNote = showAllSpheres ? "All spheres are shown. Hovering a rhombus highlights it in orange." : "Hover a rhombus to see its sphere.";
+        await JS.InvokeVoidAsync("SurfaceViewer.setSpheres", json);
+    }
+
+    async Task ToggleWires(ChangeEventArgs e)
+    {
+        showWires = (bool)e.Value;
+        await JS.InvokeVoidAsync("SurfaceViewer.setShow", "wires", showWires);
+    }
+
+    async Task OnArrowScale(ChangeEventArgs e)
+    {
+        arrowScale = float.Parse(e.Value?.ToString() ?? "0.35", CultureInfo.InvariantCulture);
+        if (surface == null) return;
+        surface.normalArrowScale = arrowScale;
+        await Rebuild();
+    }
+}

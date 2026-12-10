@@ -1,0 +1,58 @@
+@inject HttpClient Http
+
+<h2>Code</h2>
+<p>The website's copy of the Unity scripts (folder 22, in UnityCopy), plus G2Solver.cs: the website's own sparse solver, which is not in the Unity project. Start-Viewer.bat copies the files each time it starts.</p>
+
+<label>
+    File
+    <select @onchange="OnFileChanged">
+        @foreach (var file in Files)
+        {
+            <option value="@file" selected="@(file == current)">@file</option>
+        }
+    </select>
+</label>
+
+<pre class="code">@text</pre>
+
+@code {
+    static readonly string[] Files =
+    {
+        "Surface_3D_NURBS_22.cs",
+        "G2Solver.cs",
+        "Surface_3D_NURBS_22_Editor.cs",
+        "PanelNet.cs",
+        "ControlMeshFile.cs",
+        "ControlMeshImporter.cs",
+        "ShapeGridImporter.cs",
+        "ViewerData.cs",
+        "Remesh.cs",
+        "viewer.js"
+    };
+
+    string current = Files[0];
+    string text = "Loading the code...";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load(current);
+    }
+
+    async Task OnFileChanged(ChangeEventArgs e)
+    {
+        await Load(e.Value?.ToString() ?? Files[0]);
+    }
+
+    async Task Load(string file)
+    {
+        current = file;
+        try
+        {
+            text = await Http.GetStringAsync("code/" + file);
+        }
+        catch (Exception ex)
+        {
+            text = "Could not load code/" + file + ": " + ex.Message;
+        }
+    }
+}
